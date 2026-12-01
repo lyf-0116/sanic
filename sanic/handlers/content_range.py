@@ -36,6 +36,14 @@ class ContentRangeHandler(Range):
             raise InvalidRangeType(
                 "{} is not a valid Range Type".format(unit), self
             )
+        # Multipart/bytestream ranges (e.g. ``bytes=0-10,20-30``) are not
+        # supported. A client asking for multiple ranges cannot be served by
+        # this handler, so fail with 416 instead of silently parsing only the
+        # first range.
+        if "," in value:
+            raise RangeNotSatisfiable(
+                "Multipart ranges are not supported", self
+            )
         start_b, _, end_b = tuple(map(str.strip, value.partition("-")))
         try:
             self.start = int(start_b) if start_b else None
@@ -61,6 +69,18 @@ class ContentRangeHandler(Range):
             if self.start is None:
                 # this case represents `Content-Range: bytes -5`
                 self.start = self.total - self.end
+                # A suffix longer than (or equal to) the whole file simply
+                # means "the entire file", so clamp the start instead of
+                # producing a negative offset.
+                if self.start < 0:
+                    self.start = 0
+                self.end = self.total - 1
+            elif self.end >= self.total:
+                # The end of a bounded range that runs past the end of the
+                # file is clamped to the final byte. Clamping (rather than
+                # returning 416) keeps resumable downloaders, which routinely
+                # overshoot the file size, working. The reported size then
+                # matches the bytes actually sent.
                 self.end = self.total - 1
         if self.start > self.end:
             raise RangeNotSatisfiable(

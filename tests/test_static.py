@@ -422,6 +422,120 @@ def test_static_content_range_invalid_parameters(
     assert "Invalid for Content Range parameters" in response.text
 
 
+@pytest.mark.parametrize("file_name", ["test.file", "decode me.txt"])
+def test_static_content_range_end_clamped(
+    app, file_name, static_file_directory
+):
+    app.static(
+        "/testing.file",
+        get_file_path(static_file_directory, file_name),
+        use_content_range=True,
+    )
+
+    file_content = bytes(get_file_content(static_file_directory, file_name))
+    total = len(file_content)
+    start = 12
+    headers = {"Range": f"bytes={start}-{total + 500}"}
+    request, response = app.test_client.get("/testing.file", headers=headers)
+
+    expected = file_content[start:]
+    assert response.status == 206
+    assert response.headers["Content-Range"] == (
+        f"bytes {start}-{total - 1}/{total}"
+    )
+    assert int(response.headers["Content-Length"]) == len(expected)
+    assert response.body == expected
+
+
+@pytest.mark.parametrize("file_name", ["test.file", "decode me.txt"])
+def test_static_content_range_suffix_clamped(
+    app, file_name, static_file_directory
+):
+    app.static(
+        "/testing.file",
+        get_file_path(static_file_directory, file_name),
+        use_content_range=True,
+    )
+
+    file_content = bytes(get_file_content(static_file_directory, file_name))
+    total = len(file_content)
+    headers = {"Range": f"bytes=-{total + 500}"}
+    request, response = app.test_client.get("/testing.file", headers=headers)
+
+    assert response.status == 206
+    assert response.headers["Content-Range"] == (
+        f"bytes 0-{total - 1}/{total}"
+    )
+    assert int(response.headers["Content-Length"]) == total
+    assert response.body == file_content
+
+
+@pytest.mark.parametrize("file_name", ["test.file", "decode me.txt"])
+def test_static_content_range_start_past_end_returns_416(
+    app, file_name, static_file_directory
+):
+    app.static(
+        "/testing.file",
+        get_file_path(static_file_directory, file_name),
+        use_content_range=True,
+    )
+
+    total = len(get_file_content(static_file_directory, file_name))
+    headers = {"Range": f"bytes={total}-{total + 10}"}
+    request, response = app.test_client.get("/testing.file", headers=headers)
+
+    assert response.status == 416
+    assert response.headers["Content-Range"] == f"bytes */{total}"
+
+
+@pytest.mark.parametrize("file_name", ["test.file", "decode me.txt"])
+def test_static_content_range_multipart_returns_416(
+    app, file_name, static_file_directory
+):
+    app.static(
+        "/testing.file",
+        get_file_path(static_file_directory, file_name),
+        use_content_range=True,
+    )
+
+    total = len(get_file_content(static_file_directory, file_name))
+    headers = {"Range": "bytes=0-1,3-4"}
+    request, response = app.test_client.get("/testing.file", headers=headers)
+
+    assert response.status == 416
+    assert response.headers["Content-Range"] == f"bytes */{total}"
+
+
+@pytest.mark.parametrize("file_name", ["test.file", "decode me.txt"])
+def test_static_content_range_resumable_download(
+    app, file_name, static_file_directory
+):
+    app.static(
+        "/testing.file",
+        get_file_path(static_file_directory, file_name),
+        use_content_range=True,
+        stream_large_files=1,
+    )
+
+    file_content = bytes(get_file_content(static_file_directory, file_name))
+    total = len(file_content)
+    # A downloader that resumes past the end of the file must not receive
+    # extra bytes, otherwise the reassembled file grows beyond the source.
+    request, first = app.test_client.get(
+        "/testing.file", headers={"Range": f"bytes=0-{total - 2}"}
+    )
+    request, second = app.test_client.get(
+        "/testing.file",
+        headers={"Range": f"bytes={total - 1}-{total + 500}"},
+    )
+
+    assert first.status == 206
+    assert second.status == 206
+    assert int(first.headers["Content-Length"]) == len(first.body)
+    assert int(second.headers["Content-Length"]) == len(second.body)
+    assert first.body + second.body == file_content
+
+
 @pytest.mark.parametrize(
     "file_name", ["test.file", "decode me.txt", "python.png"]
 )

@@ -319,6 +319,7 @@ class StaticHandleMixin(metaclass=SanicMeta):
                     else:
                         del headers["Content-Length"]
                         headers.update(_range.headers)
+                        headers["Content-Length"] = str(_range.size)
 
             if "content-type" not in headers:
                 content_type = content_type or guess_content_type(file_path)
